@@ -120,6 +120,10 @@ target_compile_definitions(moonlight-common-c PRIVATE HAS_SOCKLEN_T)
 
 include(CTest)
 if (BUILD_TESTING)
+  add_executable(platform-crypto-test tests/PlatformCryptoTest.c)
+  target_link_libraries(platform-crypto-test PRIVATE moonlight-common-c)
+  add_test(NAME platform-crypto-test COMMAND platform-crypto-test)
+
   add_executable(srtp-test tests/SrtpTest.c)
   target_link_libraries(srtp-test PRIVATE moonlight-common-c)
   add_test(NAME srtp-test COMMAND srtp-test)

@@ -62,6 +62,11 @@ extern in_port_t n3ds_udp_port;
 #endif
 #define ECONNREFUSED WSAECONNREFUSED
 
+#ifdef ECONNRESET
+#undef ECONNRESET
+#endif
+#define ECONNRESET WSAECONNRESET
+
 #ifdef EMSGSIZE
 #undef EMSGSIZE
 #endif
@@ -125,6 +130,10 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
 int getLocalAddressByUdpConnect(const struct sockaddr_storage* targetAddr, SOCKADDR_LEN targetAddrLen,  unsigned short targetPort,
                                 struct sockaddr_storage* localAddr, SOCKADDR_LEN* localAddrLen);
 int sendMtuSafe(SOCKET s, char* buffer, int size);
+int pollStartupSocket(struct pollfd* pfd, uint64_t deadline, bool interruptible);
+SOCKET connectTcpSocketUntil(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, unsigned short port,
+                             uint64_t deadline, bool interruptible);
+int sendMtuSafeUntil(SOCKET s, char* buffer, int size, uint64_t deadline);
 SOCKET bindUdpSocket(int addressFamily, struct sockaddr_storage* localAddr, SOCKADDR_LEN addrLen, int bufferSize, int socketQosType);
 int enableNoDelay(SOCKET s);
 int setSocketNonBlocking(SOCKET s, bool enabled);

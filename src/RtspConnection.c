@@ -18,6 +18,7 @@ static bool useEnet;
 static char* controlStreamId;
 static bool encryptedRtspEnabled;
 static bool persistentRtspEnabled;
+static uint64_t rtspHandshakeDeadline;
 
 static PPLT_CRYPTO_CONTEXT encryptionCtx;
 static PPLT_CRYPTO_CONTEXT decryptionCtx;
@@ -396,8 +397,11 @@ static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response
     char* responseBuffer;
     int responseBufferSize;
     int connectRetries;
-#ifdef LC_DEBUG
     uint64_t transactionStart = PltGetMillis();
+    uint64_t connectDeadline = transactionStart + RTSP_CONNECT_TIMEOUT_SEC * 1000ULL;
+    uint64_t responseDeadline;
+    if (connectDeadline > rtspHandshakeDeadline) connectDeadline = rtspHandshakeDeadline;
+#ifdef LC_DEBUG
     uint64_t connectedAt;
     uint64_t firstByteAt = 0;
 #endif
@@ -416,12 +420,19 @@ static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response
         // returns HTTP 200 OK for the /launch request before the RTSP handshake port
         // is listening.
         do {
-            sock = connectTcpSocket(&RemoteAddr, AddrLen, RtspPortNumber, RTSP_CONNECT_TIMEOUT_SEC);
+            if (PltGetMillis() >= connectDeadline || ConnectionInterrupted) {
+                *error = ConnectionInterrupted ? EINTR : ETIMEDOUT;
+                break;
+            }
+            sock = connectTcpSocketUntil(&RemoteAddr, AddrLen, RtspPortNumber, connectDeadline, true);
             if (sock == INVALID_SOCKET) {
                 *error = LastSocketError();
                 if (*error == ECONNREFUSED) {
                     // Try again after 500 ms on ECONNREFUSED
-                    PltSleepMs(RTSP_RETRY_DELAY_MS);
+                    for (int waited = 0; waited < RTSP_RETRY_DELAY_MS && !ConnectionInterrupted &&
+                            PltGetMillis() < connectDeadline; waited += 50) {
+                        PltSleepMs(50);
+                    }
                 }
                 else {
                     // Fail if we get some other error
@@ -456,7 +467,9 @@ static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response
     // Send our message split into smaller chunks to avoid MTU issues.
     // enableNoDelay() must have been called for sendMtuSafe() to work.
     enableNoDelay(sock);
-    err = sendMtuSafe(sock, serializedMessage, messageLen);
+    responseDeadline = PltGetMillis() + RTSP_RECEIVE_TIMEOUT_SEC * 1000ULL;
+    if (responseDeadline > rtspHandshakeDeadline) responseDeadline = rtspHandshakeDeadline;
+    err = sendMtuSafeUntil(sock, serializedMessage, messageLen, responseDeadline);
     if (err == SOCKET_ERROR) {
         *error = LastSocketError();
         Limelog("Failed to send RTSP message: %d\n", *error);
@@ -489,10 +502,10 @@ static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response
 
         pfd.fd = sock;
         pfd.events = POLLIN;
-        err = pollSockets(&pfd, 1, RTSP_RECEIVE_TIMEOUT_SEC * 1000);
+        err = pollStartupSocket(&pfd, responseDeadline, true);
         if (err == 0) {
             *error = ETIMEDOUT;
-            Limelog("RTSP request timed out\n");
+            Limelog("RTSP %s timed out after %llu ms (%d bytes received)\n", request->message.request.command, (unsigned long long)(PltGetMillis() - transactionStart), offset);
             goto Exit;
         }
         else if (err < 0) {
@@ -503,8 +516,9 @@ static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response
 
         err = recv(sock, &responseBuffer[offset], responseBufferSize - offset, 0);
         if (err < 0) {
-            // Error reading
+            // A readiness notification may race with a non-blocking read.
             *error = LastSocketError();
+            if (*error == EINTR || *error == EAGAIN || *error == EWOULDBLOCK) continue;
             Limelog("Failed to read RTSP response: %d\n", *error);
             goto Exit;
         }
@@ -1014,6 +1028,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     controlStreamId = APP_VERSION_AT_LEAST(7, 1, 431) ? "streamid=control/13/0" : "streamid=control/1/0";
     AudioEncryptionEnabled = false;
     encryptedRtspEnabled = serverInfo->rtspSessionUrl && strstr(serverInfo->rtspSessionUrl, "rtspenc://");
+    rtspHandshakeDeadline = PltGetMillis() + 30000;
     persistentRtspEnabled = false;
     LC_ASSERT(sock == INVALID_SOCKET);
     encryptionCtx = PltCreateCryptoContext();

@@ -449,6 +449,29 @@ SOCKET createSocket(int addressFamily, int socketType, int protocol, bool nonBlo
 }
 
 SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, unsigned short port, int timeoutSec) {
+    return connectTcpSocketUntil(dstaddr, addrlen, port, PltGetMillis() + timeoutSec * 1000ULL, false);
+}
+
+// Use one monotonic deadline across all partial reads/writes and connect retries.
+int pollStartupSocket(struct pollfd* pfd, uint64_t deadline, bool interruptible) {
+    for (;;) {
+        if (interruptible && ConnectionInterrupted) {
+            SetLastSocketError(EINTR);
+            return -1;
+        }
+        uint64_t now = PltGetMillis();
+        if (now >= deadline) {
+            SetLastSocketError(ETIMEDOUT);
+            return 0;
+        }
+        int slice = interruptible && deadline - now > 100 ? 100 : (int)(deadline - now);
+        int result = pollSockets(pfd, 1, slice);
+        if (result > 0 || (result < 0 && LastSocketError() != EINTR)) return result;
+    }
+}
+
+SOCKET connectTcpSocketUntil(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, unsigned short port,
+                             uint64_t deadline, bool interruptible) {
     SOCKET s;
     LC_SOCKADDR addr;
     struct pollfd pfd;
@@ -518,7 +541,7 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
     // Wait for the connection to complete or the timeout to elapse
     pfd.fd = s;
     pfd.events = POLLOUT;
-    err = pollSockets(&pfd, 1, timeoutSec * 1000);
+    err = pollStartupSocket(&pfd, deadline, interruptible);
     if (err < 0) {
         // pollSockets() failed
         err = LastSocketError();
@@ -529,7 +552,7 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
     }
     else if (err == 0) {
         // pollSockets() timed out
-        Limelog("Connection timed out after %d seconds (TCP port %u)\n", timeoutSec, port);
+        Limelog("Connection timed out (TCP port %u)\n", port);
         closeSocket(s);
         SetLastSocketError(ETIMEDOUT);
         return INVALID_SOCKET;
@@ -548,7 +571,9 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
     else {
         // The socket was signalled
         SOCKADDR_LEN len = sizeof(err);
-        getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len);
+        if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0) {
+            err = LastSocketFail();
+        }
         if (err != 0 || (pfd.revents & POLLERR)) {
             // Get the error code
             err = (err != 0) ? err : LastSocketFail();
@@ -557,7 +582,9 @@ SOCKET connectTcpSocket(struct sockaddr_storage* dstaddr, SOCKADDR_LEN addrlen, 
 #endif
 
     // Disable non-blocking I/O now that the connection is established
-    setSocketNonBlocking(s, false);
+    if (!interruptible && setSocketNonBlocking(s, false) != 0 && err == 0) {
+        err = LastSocketFail();
+    }
 
 Exit:
     if (err != 0) {
@@ -607,17 +634,33 @@ int getLocalAddressByUdpConnect(const struct sockaddr_storage* targetAddr, SOCKA
 // See TCP_MAXSEG note in connectTcpSocket() above for more information.
 // TCP_NODELAY must be enabled on the socket for this function to work!
 int sendMtuSafe(SOCKET s, char* buffer, int size) {
+    return sendMtuSafeUntil(s, buffer, size, 0);
+}
+
+int sendMtuSafeUntil(SOCKET s, char* buffer, int size, uint64_t deadline) {
     int bytesSent = 0;
 
     while (bytesSent < size) {
         int bytesToSend = size - bytesSent > TCPv4_MSS ?
                           TCPv4_MSS : size - bytesSent;
 
-        if (send(s, &buffer[bytesSent], bytesToSend, 0) < 0) {
+        if (deadline) {
+            struct pollfd pfd = {0};
+            pfd.fd = s;
+            pfd.events = POLLOUT;
+            if (pollStartupSocket(&pfd, deadline, true) <= 0) return -1;
+        }
+        SOCK_RET sent = send(s, &buffer[bytesSent], bytesToSend, 0);
+        if (sent < 0) {
+            int err = LastSocketError();
+            if (err == EINTR || (deadline && (err == EWOULDBLOCK || err == EAGAIN))) continue;
             return -1;
         }
-
-        bytesSent += bytesToSend;
+        if (sent == 0) {
+            SetLastSocketError(ECONNRESET);
+            return -1;
+        }
+        bytesSent += (int)sent;
     }
 
     return bytesSent;

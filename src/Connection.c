@@ -67,7 +67,17 @@ void LiInterruptConnection(void) {
 }
 
 // Stop the connection by undoing the step at the current stage and those before it
+static void stopConnection(bool lostRoute);
+
 void LiStopConnection(void) {
+    stopConnection(false);
+}
+
+void LiStopConnectionForLostRoute(void) {
+    stopConnection(true);
+}
+
+static void stopConnection(bool lostRoute) {
     // Disable termination callbacks now
     alreadyTerminated = true;
 
@@ -94,7 +104,7 @@ void LiStopConnection(void) {
     }
     if (stage == STAGE_CONTROL_STREAM_START) {
         Limelog("Stopping control stream...");
-        stopControlStream();
+        stopControlStream(lostRoute);
         stage--;
         Limelog("done\n");
     }

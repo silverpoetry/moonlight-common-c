@@ -151,6 +151,8 @@ static void testDelayedBridge(void) {
 int main(void) {
     puts("case,expected,observed,result");
     testTermination();
+    checkValue("normal stop retains the reliable input drain", disconnectBudgetMs(false), 2000);
+    checkValue("lost route still gets a short flush", disconnectBudgetMs(true), 80);
     checkValue("full ENet header", intercept(true, 5, 1), 1);
     checkValue("short ENet header", intercept(false, 5, 1), 1);
     checkValue("different peer", intercept(true, 4, 1), 0);

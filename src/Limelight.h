@@ -647,6 +647,14 @@ int LiStartConnectionWithToken(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURA
 // This function stops streaming. This function is not thread-safe.
 void LiStopConnection(void);
 
+// Android may use this only for an already lost route. Input queues and all
+// workers still shut down normally. Only the final ENet acknowledgement is bounded.
+void LiStopConnectionForLostRoute(void);
+
+// Changes when the active receiver accepts video data, even before a frame
+// is decodable. Compare for equality only and take a new baseline per start.
+uint32_t LiGetVideoPacketProgress(void);
+
 // This function interrupts a pending LiStartConnection() call. This interruption happens asynchronously
 // so it is not safe to start another connection before the first LiStartConnection() call returns.
 void LiInterruptConnection(void);

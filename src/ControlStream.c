@@ -2457,7 +2457,11 @@ static void requestIdrFrameFunc(void* context) {
 }
 
 // Stops the control stream
-int stopControlStream(void) {
+static enet_uint32 disconnectBudgetMs(bool lostRoute) {
+    return lostRoute ? 80 : CONTROL_STREAM_LINGER_TIMEOUT_SEC * 1000;
+}
+
+int stopControlStream(bool lostRoute) {
     atomic_store_explicit(&stopping, true, memory_order_relaxed);
     LbqSignalQueueShutdown(&referenceFrameControlQueue);
     LbqSignalQueueShutdown(&frameFecStatusQueue);
@@ -2490,7 +2494,9 @@ int stopControlStream(void) {
     if (peer != NULL) {
         // Gracefully disconnect to ensure the remote host receives all of our final
         // outbound traffic, including any key up events that might be sent.
-        gracefullyDisconnectEnetPeer(client, peer, CONTROL_STREAM_LINGER_TIMEOUT_SEC * 1000);
+        // Do not carry a previous route's unacknowledged sends into a
+        // new attempt. Allow one short flush including outstanding key-ups.
+        gracefullyDisconnectEnetPeer(client, peer, disconnectBudgetMs(lostRoute));
         peer = NULL;
     }
     if (client != NULL) {

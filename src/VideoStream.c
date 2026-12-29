@@ -19,6 +19,11 @@ static PLT_THREAD decoderThread;
 static atomic_bool receivedDataFromPeer; // Read by stopVideoStream()
 static uint64_t firstDataTimeMs;
 static bool receivedFullFrame;
+static atomic_uint acceptedVideoPackets;
+
+uint32_t LiGetVideoPacketProgress(void) {
+    return atomic_load_explicit(&acceptedVideoPackets, memory_order_relaxed);
+}
 
 // We can't request an IDR frame until the depacketizer knows
 // that a packet was lost. This timeout bounds the time that
@@ -40,6 +45,7 @@ void initializeVideoStream(void) {
     RtpvInitializeQueue(&rtpQueue);
     decryptionCtx = PltCreateCryptoContext();
     atomic_store_explicit(&receivedDataFromPeer, false, memory_order_relaxed);
+    atomic_store_explicit(&acceptedVideoPackets, 0, memory_order_relaxed);
     firstDataTimeMs = 0;
     receivedFullFrame = false;
 }
@@ -229,6 +235,9 @@ static void VideoReceiveThreadProc(void* context) {
         queueStatus = RtpvAddPacket(&rtpQueue, packet, err, (PRTPV_QUEUE_ENTRY)&buffer[decryptedSize]);
 
         if (queueStatus == RTPF_RET_QUEUED) {
+            // Only the receive thread writes while streaming. Avoid an atomic
+            // read-modify-write on every datagram.
+            atomic_store_explicit(&acceptedVideoPackets, LiGetVideoPacketProgress() + 1, memory_order_relaxed);
             // The queue owns the buffer
             buffer = NULL;
         }

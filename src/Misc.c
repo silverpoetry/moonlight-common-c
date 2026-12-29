@@ -51,10 +51,21 @@ int gracefullyDisconnectEnetPeer(ENetHost* host, ENetPeer* peer, enet_uint32 lin
 
         // Begin the disconnection process. We'll get ENET_EVENT_TYPE_DISCONNECT once
         // the peer acks all outstanding reliable sends.
+        uint64_t started = PltGetMillis();
         enet_peer_disconnect_later(peer, 0);
 
         // We must use the internal function which lets us ignore pending interrupts.
-        while ((err = serviceEnetHostInternal(host, &event, lingerTimeoutMs, true)) > 0) {
+        // Incoming events must not restart the entire linger budget.
+        for (;;) {
+            uint64_t elapsed = PltGetMillis() - started;
+            if (elapsed >= lingerTimeoutMs) {
+                err = 0;
+                break;
+            }
+            err = serviceEnetHostInternal(host, &event, lingerTimeoutMs - (uint32_t)elapsed, true);
+            if (err <= 0) {
+                break;
+            }
             switch (event.type) {
             case ENET_EVENT_TYPE_RECEIVE:
                 enet_packet_destroy(event.packet);

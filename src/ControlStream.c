@@ -117,6 +117,7 @@ static uint64_t firstFrameTimeMs;
 
 static atomic_uint lastEnetRtt;
 static atomic_uint lastEnetRttVariance;
+static atomic_uint lastControlAck;
 
 static LINKED_BLOCKING_QUEUE referenceFrameControlQueue;
 static LINKED_BLOCKING_QUEUE frameFecStatusQueue;
@@ -387,6 +388,7 @@ int initializeControlStream(void) {
 
     atomic_store_explicit(&lastEnetRtt, 0, memory_order_relaxed);
     atomic_store_explicit(&lastEnetRttVariance, 0, memory_order_relaxed);
+    atomic_store_explicit(&lastControlAck, 0, memory_order_relaxed);
 
     atomic_store_explicit(&lastGoodFrame, 0, memory_order_relaxed);
     atomic_store_explicit(&lastSeenFrame, 0, memory_order_relaxed);
@@ -1914,6 +1916,20 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
     }
 }
 
+// Our ENet fork advances lastReceiveTime on a reliable acknowledgement.
+// Inbound video or unacknowledged control messages cannot advance it. Only
+// publish it on transports that already send reliable 100 ms heartbeats.
+// Called with enetMutex held. A sampler never touches live peer storage.
+static void publishControlAck(void) {
+    if (usePeriodicPing && peer != NULL && peer->state == ENET_PEER_STATE_CONNECTED) {
+        atomic_store_explicit(&lastControlAck, peer->lastReceiveTime, memory_order_relaxed);
+    }
+}
+
+uint32_t LiGetControlAckProgress(void) {
+    return atomic_load_explicit(&lastControlAck, memory_order_relaxed);
+}
+
 static void controlReceiveThreadFunc(void* context) {
     int err;
 
@@ -1930,6 +1946,7 @@ static void controlReceiveThreadFunc(void* context) {
 
         // Poll for new packets and process retransmissions
         err = serviceEnetHost(client, &event, 0);
+        publishControlAck();
 
         // Compute the next time we need to wake up to handle
         // the RTO timer or a ping.
@@ -2483,6 +2500,7 @@ int stopControlStream(bool lostRoute) {
     PltJoinThread(&lossStatsThread);
     PltJoinThread(&requestIdrFrameThread);
     PltJoinThread(&controlReceiveThread);
+    atomic_store_explicit(&lastControlAck, 0, memory_order_relaxed);
     PltJoinThread(&asyncCallbackThread);
 
     // We will only have an RFI thread if RFI is enabled

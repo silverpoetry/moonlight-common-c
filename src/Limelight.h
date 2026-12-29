@@ -655,6 +655,11 @@ void LiStopConnectionForLostRoute(void);
 // is decodable. Compare for equality only and take a new baseline per start.
 uint32_t LiGetVideoPacketProgress(void);
 
+// Opaque ENet ACK progress for transports with periodic reliable pings.
+// Zero means unavailable. Compare nonzero samples for equality only, within
+// one connection. No packets are sent and the value is not a local clock.
+uint32_t LiGetControlAckProgress(void);
+
 // This function interrupts a pending LiStartConnection() call. This interruption happens asynchronously
 // so it is not safe to start another connection before the first LiStartConnection() call returns.
 void LiInterruptConnection(void);

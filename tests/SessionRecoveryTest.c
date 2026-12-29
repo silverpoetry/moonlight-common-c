@@ -148,9 +148,34 @@ static void testDelayedBridge(void) {
     terminationWithToken = NULL;
 }
 
+static void testControlAckProgress(void) {
+    ENetPeer mobile = {0};
+    peer = &mobile;
+    mobile.state = ENET_PEER_STATE_CONNECTED;
+    mobile.lastReceiveTime = 500;
+    usePeriodicPing = false;
+    publishControlAck();
+    checkValue("legacy control has no periodic progress", LiGetControlAckProgress(), 0);
+    usePeriodicPing = true;
+    publishControlAck();
+    checkValue("periodic control publishes ACK", LiGetControlAckProgress(), 500);
+    mobile.lastSendTime = 1300;
+    publishControlAck();
+    checkValue("sending alone is not progress", LiGetControlAckProgress(), 500);
+    mobile.lastReceiveTime = 8;
+    publishControlAck();
+    checkValue("opaque progress follows clock wrap", LiGetControlAckProgress(), 8);
+    peer = NULL;
+    publishControlAck();
+    checkValue("peer retirement cannot fake an ACK", LiGetControlAckProgress(), 8);
+    atomic_store_explicit(&lastControlAck, 0, memory_order_relaxed);
+    usePeriodicPing = false;
+}
+
 int main(void) {
     puts("case,expected,observed,result");
     testTermination();
+    testControlAckProgress();
     checkValue("normal stop retains the reliable input drain", disconnectBudgetMs(false), 2000);
     checkValue("lost route still gets a short flush", disconnectBudgetMs(true), 80);
     checkValue("full ENet header", intercept(true, 5, 1), 1);

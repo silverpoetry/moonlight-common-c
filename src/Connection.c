@@ -3,6 +3,8 @@
 static int stage = STAGE_NONE;
 static ConnListenerConnectionTerminated originalTerminationCallback;
 static atomic_bool alreadyTerminated;
+static LiTerminationWithToken terminationWithToken;
+static uint64_t terminationToken;
 
 // Common globals
 char* RemoteAddrString;
@@ -144,6 +146,8 @@ void LiStopConnection(void) {
 
 typedef struct _TERMINATION_CALLBACK_CONTEXT {
     ConnListenerConnectionTerminated callback;
+    LiTerminationWithToken notify;
+    uint64_t token;
     int errorCode;
 } TERMINATION_CALLBACK_CONTEXT, *PTERMINATION_CALLBACK_CONTEXT;
 
@@ -152,7 +156,12 @@ static void terminationCallbackThreadFunc(void* context)
     PTERMINATION_CALLBACK_CONTEXT ctx = (PTERMINATION_CALLBACK_CONTEXT)context;
 
     // Invoke the client's termination callback
-    ctx->callback(ctx->errorCode);
+    if (ctx->notify != NULL) {
+        ctx->notify(ctx->token, ctx->errorCode);
+    }
+    else {
+        ctx->callback(ctx->errorCode);
+    }
 
     free(ctx);
 }
@@ -187,6 +196,8 @@ static void ClInternalConnectionTerminated(int errorCode)
     }
 
     ctx->callback = originalTerminationCallback;
+    ctx->notify = terminationWithToken;
+    ctx->token = terminationToken;
     ctx->errorCode = errorCode;
 
     // Invoke the termination callback on a separate thread
@@ -233,6 +244,13 @@ static bool parseRtspPortNumberFromUrl(const char* rtspSessionUrl, uint16_t* por
 int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
     PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
     void* audioContext, int arFlags) {
+    return LiStartConnectionWithToken(serverInfo, streamConfig, clCallbacks, drCallbacks, arCallbacks,
+                                      renderContext, drFlags, audioContext, arFlags, NULL, 0);
+}
+
+int LiStartConnectionWithToken(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
+    PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
+    void* audioContext, int arFlags, LiTerminationWithToken notify, uint64_t token) {
     int err;
 
     if (drCallbacks != NULL && (drCallbacks->capabilities & CAPABILITY_PULL_RENDERER) && drCallbacks->submitDecodeUnit) {
@@ -279,6 +297,8 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     //
     // Initialize ListenerCallbacks before anything that could call Limelog().
     originalTerminationCallback = clCallbacks->connectionTerminated;
+    terminationWithToken = notify;
+    terminationToken = token;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
 

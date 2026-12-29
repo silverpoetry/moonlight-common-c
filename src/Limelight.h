@@ -636,6 +636,14 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
     void* audioContext, int arFlags);
 
+// Optional variant for bridges with one shared function pointer. The caller
+// serializes start and stop as usual. The token is copied before async dispatch
+// and is never sent over the wire. NULL keeps the standard listener behavior.
+typedef void (*LiTerminationWithToken)(uint64_t token, int errorCode);
+int LiStartConnectionWithToken(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
+    PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
+    void* audioContext, int arFlags, LiTerminationWithToken notify, uint64_t token);
+
 // This function stops streaming. This function is not thread-safe.
 void LiStopConnection(void);
 

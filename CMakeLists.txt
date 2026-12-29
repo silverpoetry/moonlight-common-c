@@ -138,6 +138,12 @@ if (BUILD_TESTING)
 
   get_target_property(core_type moonlight-common-c TYPE)
   if(core_type STREQUAL "STATIC_LIBRARY")
+    add_executable(session-recovery-test tests/SessionRecoveryTest.c)
+    target_compile_definitions(session-recovery-test PRIVATE HAS_SOCKLEN_T)
+    target_include_directories(session-recovery-test PRIVATE src enet/include nanors nanors/deps nanors/deps/obl)
+    target_link_libraries(session-recovery-test PRIVATE moonlight-common-c)
+    add_test(NAME session-recovery-test COMMAND session-recovery-test)
+
     add_executable(mouse-and-startup-test tests/MouseAndStartupTest.c)
     target_compile_definitions(mouse-and-startup-test PRIVATE HAS_SOCKLEN_T)
     target_include_directories(mouse-and-startup-test PRIVATE enet/include)
